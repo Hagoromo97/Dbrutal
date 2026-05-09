@@ -63,7 +63,7 @@ function isDeliveryOnToday(delivery: string, date: Date = new Date()): boolean {
     case "Weekday 2":
       return dayOfWeek >= 1 && dayOfWeek <= 5
     case "Weekday 3":
-      return [0, 2, 5].includes(dayOfWeek)
+      return [0, 2, 4].includes(dayOfWeek)
     default:
       return true
   }

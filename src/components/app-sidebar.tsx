@@ -2,8 +2,6 @@
 
 import * as React from "react"
 import fmLogo from "../../icon/fmlogo.png"
-import darkSidebarBg from "../../icon/darkm.jpeg"
-import lightSidebarBg from "../../icon/lightm.jpeg"
 import {
   Loader2,
   Moon,
@@ -138,19 +136,6 @@ export function AppSidebar({
   const [isEditModeTransitioning, setIsEditModeTransitioning] = React.useState(false)
   const { isEditMode, setIsEditMode, hasUnsavedChanges, saveChanges, isSaving, discardChanges } = useEditMode()
   const { mode, toggleMode } = useTheme()
-  const sidebarBackground = mode === "dark" ? darkSidebarBg : lightSidebarBg
-  const sidebarBgImageStyle = React.useMemo<React.CSSProperties>(() => ({
-    backgroundImage: `url(${sidebarBackground})`,
-    backgroundPosition: "center",
-    backgroundRepeat: "no-repeat",
-    backgroundSize: "cover",
-    filter: "blur(3px)",
-    transform: "scale(1.05)",
-  }), [sidebarBackground])
-
-  const sidebarOverlayStyle = React.useMemo<React.CSSProperties>(() => ({
-    backgroundColor: mode === "dark" ? "rgba(18, 18, 18, 0.88)" : "rgba(250, 250, 250, 0.78)",
-  }), [mode])
 
   const text = {
     searchPlaceholder: "Search...",
@@ -236,14 +221,8 @@ export function AppSidebar({
     <>
     <Sidebar
       {...props}
-      innerClassName="overflow-hidden relative"
     >
-      {/* Blurred background image */}
-      <div className="pointer-events-none absolute inset-0 z-0" style={sidebarBgImageStyle} />
-      {/* Colour overlay */}
-      <div className="pointer-events-none absolute inset-0 z-0" style={sidebarOverlayStyle} />
-      {/* Content */}
-      <div className="relative z-10 flex flex-col h-full min-h-0">
+      <div className="flex flex-col h-full min-h-0">
       <SidebarHeader>
         <SidebarMenu>
           <SidebarMenuItem className="flex w-full items-center justify-center">
@@ -257,7 +236,7 @@ export function AppSidebar({
                 <img
                   src={fmLogo}
                   alt="FM logo"
-                  className="mx-auto h-[80px] w-[80px] shrink-0 object-contain"
+                  className="mx-auto h-[90px] w-[90px] shrink-0 object-contain"
                 />
               </a>
             </SidebarMenuButton>
@@ -324,7 +303,7 @@ export function AppSidebar({
           {mode === "dark"
             ? <Moon className="size-4 shrink-0 theme-accent-indigo" />
             : <Sun  className="size-4 shrink-0 theme-accent-amber" />}
-          <span className="flex-1 text-sm font-medium text-sidebar-foreground/90">
+          <span className="flex-1 text-[12.5px] font-medium text-sidebar-foreground/90">
             {mode === "dark" ? text.darkMode : text.lightMode}
           </span>
           <span onClick={e => e.stopPropagation()}>
@@ -344,7 +323,7 @@ export function AppSidebar({
           ) : (
             <Pencil className={`size-4 shrink-0 ${isEditMode ? "theme-accent-emerald" : "text-[hsl(var(--accent-emerald)/0.65)]"}`} />
           )}
-          <span className={`flex-1 text-sm font-medium ${isEditMode ? "text-primary" : "text-sidebar-foreground/90"}`}>
+          <span className={`flex-1 text-[12.5px] font-medium ${isEditMode ? "text-primary" : "text-sidebar-foreground/90"}`}>
             {isEditModeTransitioning ? text.switching : text.editMode}
           </span>
           {!isEditModeTransitioning && (

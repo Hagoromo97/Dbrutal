@@ -84,14 +84,9 @@ export function LandingPage({ onEnter }: { onEnter: () => void }) {
           aria-label={isDark ? "Switch to light mode" : "Switch to dark mode"}
           size="sm"
           variant="ghost"
-          className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition-all duration-200 active:scale-[0.94] ${
-            isDark
-              ? "bg-[hsl(var(--secondary)/0.7)] text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--secondary)/0.9)] hover:text-[hsl(var(--foreground))]"
-              : "bg-[hsl(var(--card)/0.8)] text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--card))] hover:text-[hsl(var(--foreground))]"
-          }`}
+          className="p-2 hover:opacity-80 transition-opacity active:scale-[0.94]"
         >
-          {isDark ? <Sun className="size-3.5 text-amber-400" /> : <Moon className="size-3.5 text-indigo-400" />}
-          {isDark ? "Light" : "Dark"}
+          {isDark ? <Sun className="size-5 text-amber-400" /> : <Moon className="size-5 text-blue-900" />}
         </Button>
       </div>
 
@@ -101,10 +96,10 @@ export function LandingPage({ onEnter }: { onEnter: () => void }) {
         <div className="w-full max-w-3xl mx-auto text-center space-y-6 sm:space-y-8">
           {/* Main Title */}
           <h1
-            className={`mx-auto max-w-[14ch] px-2 text-[clamp(1.35rem,6.8vw,2.15rem)] sm:text-[1.5rem] lg:text-[1.85rem] font-bold tracking-tight break-words [text-wrap:balance] text-foreground transition-all duration-700 ${visible ? "translate-y-0 opacity-100" : "translate-y-4 opacity-0"}`}
+            className={`mx-auto max-w-[14ch] px-2 text-[clamp(1.1rem,5.5vw,1.75rem)] sm:text-[1.25rem] lg:text-[1.55rem] font-bold tracking-tight break-words [text-wrap:balance] text-foreground transition-all duration-700 ${visible ? "translate-y-0 opacity-100" : "translate-y-4 opacity-0"}`}
             style={{ transitionDelay: visible ? "100ms" : "0ms" }}
           >
-            Data Brutal
+            Info Driver
           </h1>
 
           {/* Description */}

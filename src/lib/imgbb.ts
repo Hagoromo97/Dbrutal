@@ -1,7 +1,5 @@
 export const LS_IMGBB_KEY = "app_imgbb_api_key"
 
-const FALLBACK_IMGBB_KEY = "4042c537845e8b19b443add46f4a859c"
-
 function getImgbbApiKey() {
   try {
     const stored = localStorage.getItem(LS_IMGBB_KEY)?.trim()
@@ -10,7 +8,7 @@ function getImgbbApiKey() {
     // localStorage can be unavailable in restricted browser contexts.
   }
 
-  return FALLBACK_IMGBB_KEY
+  return import.meta.env.VITE_IMGBB_API_KEY ?? ""
 }
 
 export async function uploadImageToImgBB(file: File): Promise<string> {

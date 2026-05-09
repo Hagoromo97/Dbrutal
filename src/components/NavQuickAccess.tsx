@@ -203,7 +203,7 @@ export function NavQuickAccess({
                     onClick={() => setPickerOpen(true)}
                   >
                     <Plus className="size-[14px]" />
-                    <span className="text-[12px]">Add Card</span>
+                    <span>Add Card</span>
                   </SidebarMenuButton>
                 </SidebarMenuItem>
               )}

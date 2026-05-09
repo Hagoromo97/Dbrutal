@@ -2,12 +2,12 @@ import { useState, useEffect, lazy, Suspense, Component, type ErrorInfo, type Re
 import { createPortal } from "react-dom"
 import { AppSidebar } from "@/components/app-sidebar"
 import { addToRecent } from "@/components/NavRecent"
-import { PWAInstallPrompt } from "@/components/PWAInstallPrompt"
 import { PWAUpdatePrompt } from "@/components/PWAUpdatePrompt"
 import { LandingPage } from "@/components/LandingPage"
 import { DeliveryMap } from "@/components/DeliveryMap"
 import { useEditMode } from "@/contexts/EditModeContext"
 import { useTheme } from "@/hooks/use-theme"
+import { useRoadDistances } from "@/hooks/use-road-distances"
 
 const RouteList = lazy(() => import("@/components/RouteList").then(m => ({ default: m.RouteList })))
 const Settings = lazy(() => import("@/components/Settings").then(m => ({ default: m.Settings })))
@@ -18,8 +18,9 @@ const Rooster = lazy(() => import("@/components/Rooster").then(m => ({ default: 
 const CustomRoutePage = lazy(() => import("@/components/CustomRoutePage").then(m => ({ default: m.CustomRoutePage })))
 import { EditModeProvider } from "@/contexts/EditModeContext"
 import { DeviceProvider } from "@/contexts/DeviceContext"
+import { RefreshProvider, useRefresh } from "@/contexts/RefreshContext"
 import { Toaster } from "sonner"
-import { Home, Package, Settings2, Images, ChevronDown, ChevronUp, ChevronsUpDown, ArrowUp, ArrowDown, Truck, List, Layers, MapPin, ClipboardList, Users, ExternalLink, Pin, X, Minus, Plus, Archive, ArchiveRestore, Search, Info, Cog, MapPinned, TableProperties, Expand, Shrink, Globe } from "lucide-react"
+import { Home, Package, Settings2, Images, ChevronDown, ChevronUp, ChevronsUpDown, ArrowUp, ArrowDown, Truck, List, Layers, MapPin, ClipboardList, Users, ExternalLink, Pin, X, Plus, Archive, ArchiveRestore, Search, Info, Cog, MapPinned, TableProperties, Expand, Shrink, Globe, Trash2 } from "lucide-react"
 import { RowInfoModal } from "@/components/RowInfoModal"
 import {
   Breadcrumb,
@@ -113,24 +114,14 @@ interface HomeSavedRowOrder {
 
 const HOME_DEFAULT_MAP_CENTER = { lat: 3.06955, lng: 101.5469179 }
 
-function homeHaversineKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const R = 6371
-  const toRad = (d: number) => (d * Math.PI) / 180
-  const dLat = toRad(lat2 - lat1)
-  const dLon = toRad(lon2 - lon1)
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2
-  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
-}
-
 function homeFormatKm(km: number): string {
   const rounded = Math.round(km * 10) / 10
   return `${rounded % 1 === 0 ? rounded.toFixed(0) : rounded.toFixed(1)} Km`
 }
 
 function homeDeliveryLabel(value: string): string {
-  if (value === "Weekday 2" || value === "Weekday 3") return "Weekday"
+  if (value === "Weekday 2") return "Weekday"
+  if (value === "Weekday 3") return "WA"
   return value
 }
 
@@ -150,7 +141,7 @@ function homeIsDeliveryActive(delivery: string, date: Date = new Date()): boolea
     case 'Weekday 2':
       return dayOfWeek >= 1 && dayOfWeek <= 5
     case 'Weekday 3':
-      return [0, 2, 5].includes(dayOfWeek)
+      return [0, 2, 4].includes(dayOfWeek)
     default:
       return true
   }
@@ -196,30 +187,26 @@ function QuickActionCard({
   onRemove?: () => void
 }) {
   return (
-    <div className="relative">
+    <div className="relative flex flex-col items-center">
       <button
         type="button"
         onClick={() => onNavigate(page)}
-        className="group w-full rounded-xl border border-border/80 bg-card/75 p-4 text-left shadow-sm hover:bg-card hover:shadow-md hover:scale-[1.02] active:scale-[0.98] transition-all duration-300"
+        className="group flex flex-col items-center gap-1.5 rounded-xl bg-transparent px-1 py-2 hover:bg-muted/30 active:scale-[0.94] transition-all duration-150 text-center w-full"
       >
-        <div className="flex items-center gap-2.5 pr-5">
-          <Icon className={`size-5 shrink-0 ${iconClass ?? "text-primary"}`} />
-          <p className="text-sm font-semibold text-foreground tracking-tight leading-snug truncate">{label}</p>
+        <div className="w-12 h-12 flex items-center justify-center transition-transform duration-200 group-hover:scale-[1.07] group-active:scale-[0.93]">
+          <Icon className={`size-6 ${iconClass ?? "text-primary"}`} />
         </div>
+        <p className="text-[10px] font-medium text-foreground leading-tight truncate w-full px-0.5">{label}</p>
       </button>
 
       {showRemove && onRemove && (
         <button
           type="button"
-          onClick={(e) => {
-            e.stopPropagation()
-            onRemove()
-          }}
-          className="absolute right-2 top-2 inline-flex h-5 w-5 items-center justify-center rounded-full border-0 bg-transparent theme-danger transition-colors"
+          onClick={(e) => { e.stopPropagation(); onRemove() }}
+          className="absolute -top-0.5 right-0.5 inline-flex h-4 w-4 items-center justify-center z-10 text-destructive"
           aria-label={`Remove ${label}`}
-          title={`Remove ${label}`}
         >
-          <Minus className="size-3" />
+          <Trash2 className="size-3.5" />
         </button>
       )}
     </div>
@@ -231,12 +218,12 @@ function AddQuickAccessCard({ onClick, label }: { onClick: () => void; label: st
     <button
       type="button"
       onClick={onClick}
-      className="group w-full rounded-xl border border-dashed border-border/80 bg-card/40 p-4 text-left shadow-sm hover:border-primary/60 hover:bg-primary/5 hover:shadow-md hover:scale-[1.02] active:scale-[0.98] transition-all duration-300"
+      className="group flex flex-col items-center gap-1.5 rounded-xl border border-dashed border-border/60 px-1 py-2 hover:border-primary/50 hover:bg-primary/5 active:scale-[0.94] transition-all duration-150 text-center w-full"
     >
-      <div className="flex items-center gap-2.5">
-        <Plus className="size-5 shrink-0 text-primary" />
-        <p className="text-sm font-semibold text-foreground tracking-tight leading-snug truncate">{label}</p>
+      <div className="w-12 h-12 flex items-center justify-center transition-transform duration-200 group-hover:scale-[1.07] group-active:scale-[0.93]">
+        <Plus className="size-6 text-primary/70 group-hover:text-primary" />
       </div>
+      <p className="text-[10px] font-medium text-primary/70 group-hover:text-primary leading-tight truncate w-full px-0.5">{label}</p>
     </button>
   )
 }
@@ -611,17 +598,17 @@ function HomePage({ onNavigate }: { onNavigate: (page: string) => void }) {
     return [...active, ...inactive]
   })()
 
+  const homeRoadDistances = useRoadDistances(
+    homeRouteKmStartPoint,
+    homeRouteTableRows,
+    homeRouteKmCalculateBy === 'step' ? 'step' : 'direct',
+  )
+
   const getHomeRouteKmValue = (point: HomeRouteDialogPoint, index: number): string => {
     if (point.latitude === 0 && point.longitude === 0) return '-'
-
-    if (homeRouteKmCalculateBy === 'step' && index > 0) {
-      const previousPoint = homeRouteTableRows[index - 1]
-      if (previousPoint && (previousPoint.latitude !== 0 || previousPoint.longitude !== 0)) {
-        return homeFormatKm(homeHaversineKm(previousPoint.latitude, previousPoint.longitude, point.latitude, point.longitude))
-      }
-    }
-
-    return homeFormatKm(homeHaversineKm(homeRouteKmStartPoint.lat, homeRouteKmStartPoint.lng, point.latitude, point.longitude))
+    const value = homeRoadDistances.segments[index]
+    if (value === null || value === undefined) return '-'
+    return homeFormatKm(value)
   }
 
   const moveHomeTableColumn = (index: number, dir: -1 | 1) => {
@@ -730,28 +717,31 @@ function HomePage({ onNavigate }: { onNavigate: (page: string) => void }) {
             : { width: '92vw', maxWidth: '56rem', height: 'calc(5 * 44px + 96px)', borderRadius: '0.75rem' }
           }
         >
-          <DialogHeader className="border-b border-border bg-background px-5 py-3">
-            <div className="flex items-center gap-3">
-              {homeRouteDialogRoute && (() => {
-                const routeText = `${homeRouteDialogRoute.name} ${homeRouteDialogRoute.code}`.toLowerCase()
-                if (routeText.includes("kl")) {
-                  return <img src="/kl-flag.png" className="object-cover shadow-sm ring-1 ring-black/10 dark:ring-white/10 shrink-0" style={{ width: 28, height: 17, borderRadius: 3 }} alt="KL" />
-                }
-                if (routeText.includes("sel")) {
-                  return <img src="/selangor-flag.png" className="object-cover shadow-sm ring-1 ring-black/10 dark:ring-white/10 shrink-0" style={{ width: 28, height: 17, borderRadius: 3 }} alt="Selangor" />
-                }
-                return (
-                  <div className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 bg-primary/15 ring-1 ring-primary/25">
-                    <Truck className="size-4 text-primary" />
-                  </div>
-                )
-              })()}
-              <div className="min-w-0 flex-1">
-                <DialogTitle className="text-sm font-semibold tracking-tight truncate">
-                  {homeRouteDialogRoute
-                    ? `${homeRouteDialogRoute.name}`
-                    : "Pinned Route"}
-                </DialogTitle>
+          <DialogHeader className="border-b border-border bg-background px-5 py-3 text-left">
+            <div className="flex items-center gap-2">
+              {/* Left: flag + title group */}
+              <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                {homeRouteDialogRoute && (() => {
+                  const routeText = `${homeRouteDialogRoute.name} ${homeRouteDialogRoute.code}`.toLowerCase()
+                  if (routeText.includes("kl")) {
+                    return <img src="/kl-flag.png" className="object-cover shadow-sm ring-1 ring-black/10 dark:ring-white/10 shrink-0" style={{ width: 28, height: 17, borderRadius: 3 }} alt="KL" />
+                  }
+                  if (routeText.includes("sel")) {
+                    return <img src="/selangor-flag.png" className="object-cover shadow-sm ring-1 ring-black/10 dark:ring-white/10 shrink-0" style={{ width: 28, height: 17, borderRadius: 3 }} alt="Selangor" />
+                  }
+                  return (
+                    <div className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0 bg-primary/15 ring-1 ring-primary/25">
+                      <Truck className="size-3.5 text-primary" />
+                    </div>
+                  )
+                })()}
+                <div className="min-w-0">
+                  <DialogTitle className="text-sm font-semibold tracking-tight truncate text-left leading-tight">
+                    {homeRouteDialogRoute
+                      ? `${homeRouteDialogRoute.name}`
+                      : "Pinned Route"}
+                  </DialogTitle>
+                </div>
               </div>
 
               <button
@@ -1214,7 +1204,7 @@ function HomePage({ onNavigate }: { onNavigate: (page: string) => void }) {
             {quickAccess.length}/{QUICK_ACCESS_LIMIT}
           </span>
         </div>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-4 gap-1">
           {quickAccessCards.map(card => (
             <QuickActionCard
               key={card.id}
@@ -1256,130 +1246,115 @@ function HomePage({ onNavigate }: { onNavigate: (page: string) => void }) {
 
       {hasHomeArchiveContent && <hr className="border-border/40" />}
 
-      {/* ── Color Guide Table ─────────────────────────────────── */}
-      {showColorGuide && (
-        <div className={archiveState.colorGuide ? "opacity-60" : undefined}>
+      {/* ── Colour Guide & Expired (merged) ───────────────────── */}
+      {(showColorGuide || showColorExpired) && (
+        <div className={archiveState.colorGuide && archiveState.colorExpired ? "opacity-60" : undefined}>
           <div className="mb-3 flex items-center justify-between gap-2 px-0.5">
             <p className="text-xs font-semibold text-foreground uppercase tracking-wider">Colour Guide</p>
             {isEditMode && (
               <button
                 type="button"
-                onClick={() => toggleArchive("colorGuide")}
+                onClick={() => { toggleArchive("colorGuide"); toggleArchive("colorExpired") }}
                 className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-[10px] font-semibold text-muted-foreground hover:text-foreground hover:bg-muted/40 transition-colors"
-                title={archiveState.colorGuide ? "Unarchive Colour Guide" : "Archive Colour Guide"}
+                title={archiveState.colorGuide && archiveState.colorExpired ? "Unarchive Colour Guide" : "Archive Colour Guide"}
               >
-                {archiveState.colorGuide ? <ArchiveRestore className="size-3" /> : <Archive className="size-3" />}
-                {archiveState.colorGuide ? "Unarchive" : "Archive"}
+                {archiveState.colorGuide && archiveState.colorExpired ? <ArchiveRestore className="size-3" /> : <Archive className="size-3" />}
+                {archiveState.colorGuide && archiveState.colorExpired ? "Unarchive" : "Archive"}
               </button>
             )}
           </div>
 
           <div className="rounded-xl overflow-hidden border border-border bg-card shadow-sm">
-            {/* Header */}
-            <div
-              className="grid items-end border-b border-border bg-card px-4 py-3 gap-2"
-              style={{ gridTemplateColumns: '2fr 1fr 1fr 1fr' }}
+            {/* ── Colour Expired accordion ── */}
+            <button
+              className="group w-full flex items-center gap-3 px-3.5 py-3 hover:bg-muted/40 active:scale-[0.99] transition-all duration-150 text-left"
+              onClick={() => setLegendOpen(v => !v)}
             >
-              <span className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground text-center">Day</span>
-              <span className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground text-center">In</span>
-              <span className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground text-center">Front</span>
-              <span className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground text-center">Out</span>
+              <Layers className="size-4 text-foreground shrink-0" />
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-semibold text-foreground tracking-tight leading-snug">Colour Expired</p>
+                <p className="text-[11px] text-muted-foreground mt-0.5 leading-snug">Colour codes for stock activities</p>
+              </div>
+              <ChevronDown className={`size-4 shrink-0 text-muted-foreground transition-transform duration-200 ${legendOpen ? "rotate-180" : ""}`} />
+            </button>
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateRows: legendOpen ? '1fr' : '0fr',
+                transition: 'grid-template-rows 0.3s cubic-bezier(0.25, 0.1, 0.25, 1)',
+              }}
+            >
+              <div className="overflow-hidden">
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-2 p-3 border-t border-border">
+                  {[
+                    { color: "#3B82F6", label: "Blue" },
+                    { color: "#F97316", label: "Orange" },
+                    { color: "#92400E", label: "Brown" },
+                    { color: "#22C55E", label: "Green" },
+                    { color: "#A855F7", label: "Purple" },
+                    { color: "#EC4899", label: "Pink" },
+                    { color: "#EAB308", label: "Yellow" },
+                  ].map(({ color, label }) => (
+                    <div key={label} className="flex items-center gap-2.5 rounded-lg border border-border bg-card p-2.5 hover:bg-muted/40 transition-colors">
+                      <ColorPill color={color} size="sm" />
+                      <span className="text-xs text-foreground font-medium leading-tight">{label}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
             </div>
-            {/* Rows */}
-            <div className="flex flex-col">
-              {DAYS.map((day, i) => {
-                const isToday = i === todayIndex
-                const visible = isToday || tableExpanded
-                return (
-                  <div
-                    key={day.en}
-                    style={{
-                      display: 'grid',
-                      gridTemplateRows: visible ? '1fr' : '0fr',
-                      transition: 'grid-template-rows 0.3s cubic-bezier(0.25, 0.1, 0.25, 1)',
-                    }}
-                  >
-                    <div className="overflow-hidden">
-                      <div
-                        className={`grid items-center px-4 py-3 gap-2${i < DAYS.length - 1 ? ' border-b border-border/60' : ''}`}
-                        style={{ gridTemplateColumns: '2fr 1fr 1fr 1fr' }}
-                      >
-                        <div className="min-w-0 text-center">
-                          <p className={`text-[11px] font-semibold truncate ${isToday ? "text-primary" : "text-foreground"}`}>{day.en}</p>
+
+            {/* ── Colour Guide table ── */}
+            <div className="border-t border-border">
+              <div
+                className="grid items-end bg-muted/30 px-4 py-2.5 gap-2"
+                style={{ gridTemplateColumns: '2fr 1fr 1fr 1fr' }}
+              >
+                <span className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground text-center">Day</span>
+                <span className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground text-center">In</span>
+                <span className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground text-center">Front</span>
+                <span className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground text-center">Out</span>
+              </div>
+              <div className="flex flex-col">
+                {DAYS.map((day, i) => {
+                  const isToday = i === todayIndex
+                  const visible = isToday || tableExpanded
+                  return (
+                    <div
+                      key={day.en}
+                      style={{
+                        display: 'grid',
+                        gridTemplateRows: visible ? '1fr' : '0fr',
+                        transition: 'grid-template-rows 0.3s cubic-bezier(0.25, 0.1, 0.25, 1)',
+                      }}
+                    >
+                      <div className="overflow-hidden">
+                        <div
+                          className={`grid items-center px-4 py-3 gap-2 border-t border-border/60`}
+                          style={{ gridTemplateColumns: '2fr 1fr 1fr 1fr' }}
+                        >
+                          <div className="min-w-0 text-center">
+                            <p className={`text-[11px] font-semibold truncate ${isToday ? "text-primary" : "text-foreground"}`}>{day.en}</p>
+                          </div>
+                          <div className="flex justify-center"><ColorPill color={STOCK_IN_COLORS[i]} size="sm" /></div>
+                          <div className="flex justify-center"><ColorPill color={MOVE_FRONT_COLORS[i]} size="sm" /></div>
+                          <div className="flex justify-center"><ColorPill color={EXPIRED_COLORS[i]} size="sm" /></div>
                         </div>
-                        <div className="flex justify-center"><ColorPill color={STOCK_IN_COLORS[i]} size="sm" /></div>
-                        <div className="flex justify-center"><ColorPill color={MOVE_FRONT_COLORS[i]} size="sm" /></div>
-                        <div className="flex justify-center"><ColorPill color={EXPIRED_COLORS[i]} size="sm" /></div>
                       </div>
                     </div>
-                  </div>
-                )
-              })}
-            </div>
-            {/* Expand toggle */}
-            <button
-              className="w-full flex items-center justify-center gap-1.5 py-2.5 text-xs text-muted-foreground hover:text-foreground hover:bg-muted/50 active:bg-muted/70 transition-colors duration-200 ease-in-out border-t border-border"
-              onClick={() => setTableExpanded(v => !v)}
-            >
-              <ChevronDown className={`size-3.5 transition-transform duration-200 ${tableExpanded ? "rotate-180" : ""}`} />
-              {tableExpanded ? "Show less" : "Show all days"}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* ── Colour Legend ─────────────────────────────────────── */}
-      {showColorExpired && (
-      <div className={`relative rounded-xl overflow-hidden border border-border bg-card shadow-sm ${archiveState.colorExpired ? "opacity-60" : ""}`}>
-        {isEditMode && (
-          <button
-            type="button"
-            onClick={() => toggleArchive("colorExpired")}
-            className="absolute right-2 top-2 z-10 inline-flex items-center gap-1 rounded-md border border-border bg-background/90 px-2 py-1 text-[10px] font-semibold text-muted-foreground hover:text-foreground hover:bg-muted/40 transition-colors"
-            title={archiveState.colorExpired ? "Unarchive Colour Expired" : "Archive Colour Expired"}
-          >
-            {archiveState.colorExpired ? <ArchiveRestore className="size-3" /> : <Archive className="size-3" />}
-            {archiveState.colorExpired ? "Unarchive" : "Archive"}
-          </button>
-        )}
-        <button
-          className="group w-full flex items-center gap-3 px-3.5 py-3.5 hover:bg-muted/40 active:scale-[0.99] transition-all duration-150 text-left"
-          onClick={() => setLegendOpen(v => !v)}
-        >
-          <Layers className="size-5 text-foreground shrink-0" />
-          <div className="min-w-0 flex-1">
-            <p className="text-sm font-semibold text-foreground tracking-tight leading-snug">Colour Expired</p>
-            <p className="text-xs text-muted-foreground mt-0.5 leading-snug">Colour codes for stock activities</p>
-          </div>
-          <ChevronDown className={`size-4 shrink-0 text-muted-foreground transition-transform duration-200 ${legendOpen ? "rotate-180" : ""}`} />
-        </button>
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateRows: legendOpen ? '1fr' : '0fr',
-            transition: 'grid-template-rows 0.3s cubic-bezier(0.25, 0.1, 0.25, 1)',
-          }}
-        >
-          <div className="overflow-hidden">
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-2 p-3 border-t border-border">
-              {[
-                { color: "#3B82F6", label: "Blue" },
-                { color: "#F97316", label: "Orange" },
-                { color: "#92400E", label: "Brown" },
-                { color: "#22C55E", label: "Green" },
-                { color: "#A855F7", label: "Purple" },
-                { color: "#EC4899", label: "Pink" },
-                { color: "#EAB308", label: "Yellow" },
-              ].map(({ color, label }) => (
-                <div key={label} className="flex items-center gap-2.5 rounded-lg border border-border bg-card p-2.5 hover:bg-muted/40 transition-colors">
-                  <ColorPill color={color} size="sm" />
-                  <span className="text-xs text-foreground font-medium leading-tight">{label}</span>
-                </div>
-              ))}
+                  )
+                })}
+              </div>
+              <button
+                className="w-full flex items-center justify-center gap-1.5 py-2.5 text-xs text-muted-foreground hover:text-foreground hover:bg-muted/50 active:bg-muted/70 transition-colors duration-200 ease-in-out border-t border-border"
+                onClick={() => setTableExpanded(v => !v)}
+              >
+                <ChevronDown className={`size-3.5 transition-transform duration-200 ${tableExpanded ? "rotate-180" : ""}`} />
+                {tableExpanded ? "Show less" : "Show all days"}
+              </button>
             </div>
           </div>
         </div>
-      </div>
       )}
 
       {hasHomeArchiveContent && <hr className="border-border/40" />}
@@ -1401,15 +1376,17 @@ function HomePage({ onNavigate }: { onNavigate: (page: string) => void }) {
             </button>
           )}
         </div>
-        <div className="rounded-2xl overflow-hidden border border-border/60 shadow-sm bg-card divide-y divide-border/40">
+
+        {/* App Store–style 4-icon grid */}
+        <div className="grid grid-cols-4 gap-1">
           {[
             {
               label: "Checklist Lorry",
-              description: "Daily lorry inspection form",
+              description: "Lorry inspection form",
               href: "https://forms.office.com/pages/responsepage.aspx?id=WpvaAItOlUG0kNCIr1ybGYfFldfcInxMv9330lw425VUN1hGWVhOVFY0SlkwSk1PRENWVzJQNkREUy4u&origin=QRCode&route=shorturl",
               icon: Truck,
               bootstrapIconClass: "bi bi-check2-all",
-              accentClass: "bg-orange-500/15 ring-1 ring-orange-500/25",
+              iconBg: "",
               iconClass: "theme-accent-orange",
             },
             {
@@ -1418,8 +1395,8 @@ function HomePage({ onNavigate }: { onNavigate: (page: string) => void }) {
               href: "https://form.jotform.com/213008086383453",
               icon: ClipboardList,
               imageSrc: "/jotform1.png",
-              imageClass: "w-9 h-9 object-contain scale-[2.25]",
-              accentClass: "bg-blue-500/15 ring-1 ring-blue-500/25",
+              imageClass: "w-full h-full object-contain scale-[2.0]",
+              iconBg: "",
               iconClass: "theme-accent-blue",
             },
             {
@@ -1428,158 +1405,130 @@ function HomePage({ onNavigate }: { onNavigate: (page: string) => void }) {
               href: "https://fmvending.web.app/",
               icon: Globe,
               imageSrc: "/FamilyMart.png",
-              imageClass: "w-9 h-9 rounded-xl object-cover",
-              accentClass: "bg-violet-500/15 ring-1 ring-violet-500/25",
+              imageClass: "w-full h-full object-contain",
+              iconBg: "",
               iconClass: "theme-accent-violet",
             },
-          ].map(({ label, description, href, icon: Icon, imageSrc, imageClass, iconClass, bootstrapIconClass }) => {
-            const iconEl = (
-              <div className="shrink-0 w-10 h-10 flex items-center justify-center overflow-hidden transition-transform duration-200 group-hover:scale-[1.07]">
-                {imageSrc ? (
-                  <img src={imageSrc} alt={`${label} icon`} className={imageClass ?? "w-9 h-9 object-contain"} />
-                ) : bootstrapIconClass ? (
-                  <i className={`${bootstrapIconClass} text-lg leading-none ${iconClass}`} aria-hidden="true" />
-                ) : (
-                  <Icon className={`size-5 ${iconClass}`} />
-                )}
-              </div>
-            )
-
-            const rowContent = (
-              <>
-                {iconEl}
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm font-semibold text-foreground leading-tight">{label}</p>
-                  <p className="text-xs text-muted-foreground mt-0.5 leading-snug">{description}</p>
+          ].map(({ label, description, href, icon: Icon, imageSrc, imageClass, iconClass, bootstrapIconClass }) => (
+            <Popover key={label} open={confirmingLink === label} onOpenChange={(open) => !open && setConfirmingLink(null)}>
+              <PopoverTrigger asChild>
+                <button
+                  onClick={() => setConfirmingLink(label)}
+                  className="group flex flex-col items-center gap-1.5 rounded-xl bg-transparent px-1 py-2 hover:bg-muted/30 active:scale-[0.94] transition-all duration-150 text-center w-full"
+                >
+                  <div className="w-12 h-12 flex items-center justify-center overflow-hidden transition-transform duration-200 group-hover:scale-[1.07] group-active:scale-[0.93]">
+                    {imageSrc ? (
+                      <img src={imageSrc} alt="" className={imageClass ?? "w-full h-full object-cover"} />
+                    ) : bootstrapIconClass ? (
+                      <i className={`${bootstrapIconClass} text-[22px] leading-none ${iconClass}`} aria-hidden="true" />
+                    ) : (
+                      <Icon className={`size-6 ${iconClass}`} />
+                    )}
+                  </div>
+                  <p className="text-[10px] font-medium text-foreground leading-tight truncate w-full px-0.5">{label}</p>
+                </button>
+              </PopoverTrigger>
+              <PopoverContent
+                className="w-52 p-0 overflow-hidden rounded-2xl border border-border/70 bg-card shadow-xl backdrop-blur-sm"
+                side="top"
+                align="center"
+                sideOffset={10}
+                collisionPadding={16}
+              >
+                <div className="flex flex-col items-center gap-2.5 px-4 pt-5 pb-4">
+                  <div className="w-16 h-16 flex items-center justify-center overflow-hidden">
+                    {imageSrc ? (
+                      <img src={imageSrc} alt="" className={imageClass ?? "w-full h-full object-cover"} />
+                    ) : bootstrapIconClass ? (
+                      <i className={`${bootstrapIconClass} text-3xl leading-none ${iconClass}`} aria-hidden="true" />
+                    ) : (
+                      <Icon className={`size-7 ${iconClass}`} />
+                    )}
+                  </div>
+                  <div className="text-center">
+                    <p className="text-sm font-semibold text-foreground leading-tight">{label}</p>
+                    <p className="text-[11px] text-muted-foreground mt-0.5">{description}</p>
+                  </div>
                 </div>
-
-              </>
-            )
-
-            return (
-              <Popover key={label} open={confirmingLink === label} onOpenChange={(open) => !open && setConfirmingLink(null)}>
-                <PopoverTrigger asChild>
+                <div className="border-t border-border/50 mx-3" />
+                <div className="flex flex-col gap-1.5 p-3">
                   <button
-                    onClick={() => setConfirmingLink(label)}
-                    className="w-full flex items-center gap-3 px-4 py-3.5 hover:bg-muted/40 active:scale-[0.99] transition-all duration-150 group text-left"
+                    onClick={() => { setConfirmingLink(null); window.open(href, '_blank', 'noopener,noreferrer') }}
+                    className="flex items-center justify-center gap-2 w-full rounded-xl border border-border/90 bg-card/85 py-2.5 text-sm font-semibold text-foreground hover:bg-card hover:border-ring/60 transition-colors shadow-xs"
                   >
-                    {rowContent}
+                    <ExternalLink className="size-3.5" />Open in browser
                   </button>
-                </PopoverTrigger>
-                <PopoverContent
-                  className="w-60 p-0 overflow-hidden rounded-2xl border border-border/70 bg-card shadow-xl backdrop-blur-sm"
-                  side="top"
-                  align="center"
-                  sideOffset={8}
-                  collisionPadding={12}
-                >
-                  {/* Header */}
-                  <div className="flex items-center gap-2.5 px-3.5 py-3 border-b border-border/50 bg-gradient-to-b from-muted/40 to-muted/10">
-                    <div className="shrink-0 w-8 h-8 rounded-xl bg-background border border-border/60 flex items-center justify-center overflow-hidden shadow-sm">
-                      {imageSrc ? (
-                        <img src={imageSrc} alt="" className={imageClass ?? "w-7 h-7 object-contain"} />
-                      ) : bootstrapIconClass ? (
-                        <i className={`${bootstrapIconClass} text-sm leading-none ${iconClass}`} aria-hidden="true" />
-                      ) : (
-                        <Icon className={`size-4 ${iconClass}`} />
-                      )}
-                    </div>
-                    <div className="min-w-0">
-                      <p className="text-xs font-semibold text-foreground leading-tight truncate">{label}</p>
-                      <p className="text-[10px] text-muted-foreground leading-tight mt-0.5">Opens in browser</p>
-                    </div>
-                  </div>
-                  {/* Actions */}
-                  <div className="grid grid-cols-2 gap-2 p-2.5">
-                    <button
-                      onClick={() => setConfirmingLink(null)}
-                      className="flex items-center justify-center gap-1.5 rounded-xl border border-border bg-background py-2.5 text-xs font-semibold text-muted-foreground hover:bg-muted/50 hover:text-foreground transition-colors"
-                    >
-                      <X className="size-3" />Cancel
-                    </button>
-                    <button
-                      onClick={() => {
-                        setConfirmingLink(null)
-                        window.open(href, '_blank', 'noopener,noreferrer')
-                      }}
-                      className="flex items-center justify-center gap-1.5 rounded-xl bg-primary py-2.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90 transition-colors"
-                    >
-                      <ExternalLink className="size-3" />Open
-                    </button>
-                  </div>
-                </PopoverContent>
-              </Popover>
-            )
-          })}
+                  <button
+                    onClick={() => setConfirmingLink(null)}
+                    className="flex items-center justify-center w-full rounded-xl py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </PopoverContent>
+            </Popover>
+          ))}
 
-          <Popover open={isRymnetPopoverOpen} onOpenChange={setIsRymnetPopoverOpen}>
-            <PopoverTrigger asChild>
-              <button className="w-full flex items-center gap-3 px-4 py-3.5 hover:bg-muted/40 active:scale-[0.99] transition-all duration-150 group text-left">
-                <div className="shrink-0 w-10 h-10 rounded-xl bg-muted/30 flex items-center justify-center overflow-hidden transition-transform duration-200 group-hover:scale-[1.07]">
-                  <img src="/rymnet1.png" alt="Rymnet Apps icon" className="w-9 h-9 object-contain scale-[2.5]" />
-                </div>
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm font-semibold text-foreground leading-tight">Rymnet Apps</p>
-                  <p className="text-xs text-muted-foreground mt-0.5 leading-snug">HRMS mobile app download</p>
-                </div>
-                <div className="shrink-0 flex items-center text-muted-foreground/50 group-hover:text-muted-foreground transition-colors">
-                  <ChevronDown className="size-4 transition-transform duration-200 group-data-[state=open]:rotate-180" />
-                </div>
-              </button>
-            </PopoverTrigger>
+          {/* Rymnet Apps */}
+          <button
+            onClick={() => setIsRymnetPopoverOpen(true)}
+            className="group flex flex-col items-center gap-1.5 rounded-xl bg-transparent px-1 py-2 hover:bg-muted/30 active:scale-[0.94] transition-all duration-150 text-center w-full"
+          >
+            <div className="w-12 h-12 flex items-center justify-center overflow-hidden transition-transform duration-200 group-hover:scale-[1.07] group-active:scale-[0.93]">
+              <img src="/rymnet1.png" alt="" className="w-full h-full object-contain scale-[2.0]" />
+            </div>
+            <p className="text-[10px] font-medium text-foreground leading-tight truncate w-full px-0.5">Rymnet Apps</p>
+          </button>
 
-            <PopoverContent
-              side="top"
-              align="center"
-              sideOffset={8}
-              collisionPadding={12}
-              className="w-64 p-0 overflow-hidden rounded-2xl border border-border/70 bg-card/95 shadow-xl backdrop-blur-sm"
+          {isRymnetPopoverOpen && typeof document !== "undefined" && createPortal(
+            <div
+              className="fixed inset-0 z-[60] flex items-center justify-center"
+              onClick={() => setIsRymnetPopoverOpen(false)}
             >
-              {/* Mini header */}
-              <div className="flex items-center gap-2.5 px-4 py-3 border-b border-border/60 bg-muted/20">
-                <div className="w-8 h-8 rounded-lg bg-background/70 flex items-center justify-center overflow-hidden shrink-0">
-                  <img src="/rymnet1.png" alt="" className="w-7 h-7 object-contain scale-[2.5]" />
+              <div
+                className="w-56 p-0 overflow-hidden rounded-2xl border border-border/70 bg-card shadow-2xl"
+                onClick={e => e.stopPropagation()}
+              >
+                <div className="flex flex-col items-center gap-2.5 px-4 pt-5 pb-4">
+                  <div className="w-14 h-14 flex items-center justify-center overflow-hidden">
+                    <img src="/rymnet1.png" alt="" className="w-full h-full object-contain scale-[2.0]" />
+                  </div>
+                  <div className="text-center">
+                    <p className="text-sm font-semibold text-foreground leading-tight">Rymnet HRMS</p>
+                    <p className="text-[11px] text-muted-foreground mt-0.5">Download for your device</p>
+                  </div>
                 </div>
-                <div>
-                  <p className="text-xs font-semibold text-foreground leading-tight">Rymnet HRMS</p>
-                  <p className="text-[10px] text-muted-foreground leading-tight">Download for your device</p>
+                <div className="border-t border-border/50 mx-3" />
+                <div className="flex flex-col gap-1.5 p-3">
+                  <a href="https://apps.apple.com/us/app/rymnet-hrms/id6475796139" target="_blank" rel="noopener noreferrer"
+                    className="flex items-center gap-3 rounded-xl border border-border/60 bg-background/50 px-3 py-2.5 hover:bg-muted/40 transition-colors group"
+                  >
+                    <i className="bi bi-apple text-base leading-none text-zinc-400 shrink-0" aria-hidden="true" />
+                    <div className="flex-1 min-w-0">
+                      <p className="text-xs font-semibold text-foreground leading-tight">App Store</p>
+                      <p className="text-[10px] text-muted-foreground">iOS &amp; macOS</p>
+                    </div>
+                    <ExternalLink className="size-3 text-muted-foreground/50 group-hover:text-muted-foreground shrink-0" />
+                  </a>
+                  <a href="https://play.google.com/store/apps/details?id=com.rnrymnet.prod" target="_blank" rel="noopener noreferrer"
+                    className="flex items-center gap-3 rounded-xl border border-border/60 bg-background/50 px-3 py-2.5 hover:bg-muted/40 transition-colors group"
+                  >
+                    <i className="bi bi-android2 text-base leading-none text-green-500 shrink-0" aria-hidden="true" />
+                    <div className="flex-1 min-w-0">
+                      <p className="text-xs font-semibold text-foreground leading-tight">Play Store</p>
+                      <p className="text-[10px] text-muted-foreground">Android</p>
+                    </div>
+                    <ExternalLink className="size-3 text-muted-foreground/50 group-hover:text-muted-foreground shrink-0" />
+                  </a>
+                  <button onClick={() => setIsRymnetPopoverOpen(false)}
+                    className="flex items-center justify-center w-full rounded-xl py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors mt-0.5"
+                  >
+                    Cancel
+                  </button>
                 </div>
               </div>
-              {/* Store links */}
-              <div className="p-2 flex flex-col gap-1.5">
-                <a
-                  href="https://apps.apple.com/us/app/rymnet-hrms/id6475796139"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex items-center gap-3 rounded-xl border border-border/60 bg-background/70 px-3 py-2.5 hover:bg-muted/40 transition-colors group"
-                >
-                  <div className="w-8 h-8 flex items-center justify-center shrink-0">
-                    <i className="bi bi-apple text-base leading-none text-zinc-400" aria-hidden="true" />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-xs font-semibold text-foreground leading-tight">App Store</p>
-                    <p className="text-[10px] text-muted-foreground leading-tight">iOS &amp; macOS</p>
-                  </div>
-                  <ExternalLink className="size-3 text-muted-foreground/50 group-hover:text-muted-foreground transition-colors shrink-0" />
-                </a>
-                <a
-                  href="https://play.google.com/store/apps/details?id=com.rnrymnet.prod"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex items-center gap-3 rounded-xl border border-border/60 bg-background/70 px-3 py-2.5 hover:bg-muted/40 transition-colors group"
-                >
-                  <div className="w-8 h-8 flex items-center justify-center shrink-0">
-                    <i className="bi bi-android2 text-base leading-none text-green-500" aria-hidden="true" />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-xs font-semibold text-foreground leading-tight">Play Store</p>
-                    <p className="text-[10px] text-muted-foreground leading-tight">Android</p>
-                  </div>
-                  <ExternalLink className="size-3 text-muted-foreground/50 group-hover:text-muted-foreground transition-colors shrink-0" />
-                </a>
-              </div>
-            </PopoverContent>
-          </Popover>
+            </div>
+          , document.body)}
         </div>
       </div>
       )}
@@ -1587,8 +1536,42 @@ function HomePage({ onNavigate }: { onNavigate: (page: string) => void }) {
   )
 }
 
+function RefreshButton() {
+  const { trigger, isRefreshing } = useRefresh()
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      onClick={() => void trigger()}
+      disabled={isRefreshing}
+      className="ml-auto h-8 w-8 shrink-0 rounded-lg p-0"
+      title="Refresh"
+      aria-label="Refresh"
+    >
+      <svg
+        xmlns="http://www.w3.org/2000/svg"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        className={`size-4 ${isRefreshing ? "animate-spin" : ""}`}
+      >
+        <path d="M3 12a9 9 0 0 1 15.5-6.4L21 8" />
+        <path d="M21 3v5h-5" />
+        <path d="M21 12a9 9 0 0 1-15.5 6.4L3 16" />
+        <path d="M3 21v-5h5" />
+      </svg>
+    </Button>
+  )
+}
+
 function AppContent() {
-  const [currentPage, setCurrentPage] = useState("home")
+  const [currentPage, setCurrentPage] = useState(() =>
+    window.location.hash.startsWith("#loc=") ? "deliveries" : "home"
+  )
   const [isTransitioning, setIsTransitioning] = useState(false)
   const [pinnedRouteCount, setPinnedRouteCount] = useState(0)
   const { open, openMobile, isMobile, toggleSidebar, setOpen, setOpenMobile } = useSidebar()
@@ -1596,7 +1579,6 @@ function AppContent() {
   const isDark = mode === "dark"
   const isSidebarActive = (isMobile && openMobile) || (!isMobile && open)
   const { hasUnsavedChanges, isSaving, saveChanges, isEditMode } = useEditMode()
-
   useEffect(() => {
     const syncPinnedCount = () => {
       try {
@@ -1825,9 +1807,13 @@ function AppContent() {
             </Button>
           )}
 
+          <RefreshButton />
+
         </header>
         <Suspense fallback={null}>
-          <div className={`relative z-10 flex flex-col flex-1 min-h-0 ${(currentPage === "deliveries" || currentPage === "route-list") ? "overflow-hidden" : "overflow-y-auto"} ${isTransitioning ? "page-fade-out" : "page-fade-in"}`}>
+          <div
+            className={`relative z-10 flex flex-col flex-1 min-h-0 ${(currentPage === "deliveries" || currentPage === "route-list") ? "overflow-hidden" : "overflow-y-auto"} ${isTransitioning ? "page-fade-out" : "page-fade-in"}`}
+          >
             {renderContent()}
           </div>
         </Suspense>
@@ -1917,9 +1903,9 @@ export function App() {
     if (landed) {
       const timer = setTimeout(() => setShowContent(true), 50)
       return () => clearTimeout(timer)
-    } else {
-      setShowContent(false)
     }
+    setShowContent(false)
+    return undefined
   }, [landed])
 
   return (
@@ -1930,12 +1916,13 @@ export function App() {
           <div className={`transition-opacity duration-600 ease-out ${showContent ? "opacity-100" : "opacity-0"}`}>
             <SidebarProvider defaultOpen={false}>
               <EditModeProvider>
-                <AppContent />
+                <RefreshProvider>
+                  <AppContent />
+                </RefreshProvider>
               </EditModeProvider>
             </SidebarProvider>
           </div>
         )}
-        <PWAInstallPrompt />
         <PWAUpdatePrompt />
         <Toaster
           position="top-right"

@@ -1,11 +1,14 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react"
-import { RefreshCw, Loader2, AlertCircle, AlertTriangle, Search, X, ChevronUp, ChevronDown as ChevronDownIcon, ChevronsUpDown, Filter, Check, Columns2, Info } from "lucide-react"
+import { Link, Loader2, AlertCircle, AlertTriangle, Search, X, ChevronUp, ChevronDown as ChevronDownIcon, ChevronsUpDown, Filter, Check, Columns2, Info, BookmarkPlus, Copy, Trash2, ExternalLink, Bookmark, Pencil, CheckCheck } from "lucide-react"
+import { toast } from "sonner"
 import { cn, parseSmartQuery } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { RowInfoModal } from "@/components/RowInfoModal"
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog"
 import { useEditMode } from "@/contexts/EditModeContext"
+import { useRoadDistances } from "@/hooks/use-road-distances"
+import { useRegisterRefresh } from "@/contexts/RefreshContext"
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 interface DeliveryPoint {
@@ -48,18 +51,6 @@ interface SavedRowOrder {
 
 const DEFAULT_MAP_CENTER = { lat: 3.06955, lng: 101.5469179 }
 
-function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const R = 6371
-  const toRad = (d: number) => (d * Math.PI) / 180
-  const dLat = toRad(lat2 - lat1)
-  const dLon = toRad(lon2 - lon1)
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2
-
-  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
-}
-
 function formatKm(km: number): string {
   const rounded = Math.round(km * 10) / 10
   return `${rounded % 1 === 0 ? rounded.toFixed(0) : rounded.toFixed(1)} Km`
@@ -98,7 +89,7 @@ function isDeliveryActive(delivery: string, date: Date = new Date()): boolean {
     case 'Alt 2':     return epochDay % 2 === 0
     case 'Weekday':   return dayOfWeek >= 0 && dayOfWeek <= 4
     case 'Weekday 2': return dayOfWeek >= 1 && dayOfWeek <= 5
-    case 'Weekday 3': return [0, 2, 5].includes(dayOfWeek)
+    case 'Weekday 3': return [0, 2, 4].includes(dayOfWeek)
     default:          return true
   }
 }
@@ -150,14 +141,56 @@ const DELIVERY_ITEMS: DeliveryItem[] = [
   },
   {
     value: "Weekday 3",
-    label: "Weekday 3",
-    description: "Sun, Tue & Fri only",
+    label: "WA",
+    description: "Sun, Tue & Thu only",
     color: "bg-indigo-100 dark:bg-indigo-900/40",
     textColor: "text-indigo-700 dark:text-indigo-300",
   },
 ]
 
 const DELIVERY_MAP = new Map(DELIVERY_ITEMS.map(d => [d.value, d]))
+
+// ─── Share-link helpers ───────────────────────────────────────────────────────
+interface ViewState {
+  s: string
+  r: string[]
+  d: string[]
+  sk: SortKey
+  sd: SortDir
+  vc: ColumnKey[]
+  ro?: 1  // read-only shared view flag
+}
+
+function encodeViewState(state: ViewState): string {
+  return btoa(encodeURIComponent(JSON.stringify(state)))
+}
+
+function readHashState(): ViewState | null {
+  try {
+    const hash = window.location.hash
+    if (!hash.startsWith("#loc=")) return null
+    return JSON.parse(decodeURIComponent(atob(hash.slice(5)))) as ViewState
+  } catch {
+    return null
+  }
+}
+
+// ─── Saved Links ──────────────────────────────────────────────────────────────
+interface SavedLink {
+  id: string
+  label: string
+  longUrl: string
+  shortUrl: string
+  createdAt: string
+}
+
+const LINKS_KEY = "ddata_saved_links"
+const loadSavedLinks = (): SavedLink[] => {
+  try { return JSON.parse(localStorage.getItem(LINKS_KEY) ?? "[]") } catch { return [] }
+}
+const persistLinks = (links: SavedLink[]) => {
+  localStorage.setItem(LINKS_KEY, JSON.stringify(links))
+}
 
 // ─── Main Component ───────────────────────────────────────────────────────────
 export function DeliveryTableDialog() {
@@ -172,18 +205,34 @@ export function DeliveryTableDialog() {
   const [isSaving, setIsSaving]         = useState(false)
   const [saveError, setSaveError]       = useState<string | null>(null)
 
-  // Search & Filter
-  const [search, setSearch]                     = useState("")
-  const [filterRoutes, setFilterRoutes]         = useState<Set<string>>(new Set())
-  const [filterDeliveries, setFilterDeliveries] = useState<Set<string>>(new Set())
+  // Read shared-link state once on mount (before useState calls)
+  const initHash = useRef(readHashState())
+  // True when page was opened via a generated share link (read-only view)
+  const isSharedView = initHash.current?.ro === 1
+
+  // Search & Filter — initialised from shared link if present
+  const [search, setSearch]                     = useState(initHash.current?.s ?? "")
+  const [filterRoutes, setFilterRoutes]         = useState<Set<string>>(new Set(initHash.current?.r ?? []))
+  const [filterDeliveries, setFilterDeliveries] = useState<Set<string>>(new Set(initHash.current?.d ?? []))
   const [filterOpen, setFilterOpen]             = useState(false)
-  const [draftFilterRoutes, setDraftFilterRoutes] = useState<Set<string>>(new Set())
-  const [draftFilterDeliveries, setDraftFilterDeliveries] = useState<Set<string>>(new Set())
+  const [draftFilterRoutes, setDraftFilterRoutes] = useState<Set<string>>(new Set(initHash.current?.r ?? []))
+  const [draftFilterDeliveries, setDraftFilterDeliveries] = useState<Set<string>>(new Set(initHash.current?.d ?? []))
   const [settingsOpen, setSettingsOpen]         = useState(false)
   const [filterTab, setFilterTab]               = useState<"routes" | "delivery" | "columns">("routes")
   const [sortOpen, setSortOpen]                 = useState(false)
-  const [visibleColumns, setVisibleColumns]     = useState<Set<ColumnKey>>(new Set(DEFAULT_VISIBLE_COLUMNS))
-  const [draftVisibleColumns, setDraftVisibleColumns] = useState<Set<ColumnKey>>(new Set(DEFAULT_VISIBLE_COLUMNS))
+  const [visibleColumns, setVisibleColumns]     = useState<Set<ColumnKey>>(
+    initHash.current?.vc ? new Set(initHash.current.vc) : new Set(DEFAULT_VISIBLE_COLUMNS)
+  )
+  const [draftVisibleColumns, setDraftVisibleColumns] = useState<Set<ColumnKey>>(
+    initHash.current?.vc ? new Set(initHash.current.vc) : new Set(DEFAULT_VISIBLE_COLUMNS)
+  )
+
+  // Clear hash from URL once state is applied (keep URL clean)
+  useEffect(() => {
+    if (window.location.hash.startsWith("#loc=")) {
+      history.replaceState(null, "", window.location.pathname + window.location.search)
+    }
+  }, [])
 
   const toggleColumn = (key: ColumnKey, scope: "live" | "draft" = "live") => {
     const updateColumns = scope === "draft" ? setDraftVisibleColumns : setVisibleColumns
@@ -202,9 +251,9 @@ export function DeliveryTableDialog() {
     !areSetsEqual(filterDeliveries, draftFilterDeliveries) ||
     !areSetsEqual(visibleColumns, draftVisibleColumns)
 
-  // Sort — default: code asc
-  const [sortKey, setSortKey] = useState<SortKey>("code")
-  const [sortDir, setSortDir] = useState<SortDir>("asc")
+  // Sort — default: code asc, initialised from shared link if present
+  const [sortKey, setSortKey] = useState<SortKey>(initHash.current?.sk ?? "code")
+  const [sortDir, setSortDir] = useState<SortDir>(initHash.current?.sd ?? "asc")
   const [customSortOrders, setCustomSortOrders] = useState<SavedRowOrder[]>([])
   const [activeCustomSort, setActiveCustomSort] = useState<SavedRowOrder | null>(null)
   const prevFilterRoutesRef = useRef<Set<string>>(new Set())
@@ -253,6 +302,7 @@ export function DeliveryTableDialog() {
   }, [])
 
   useEffect(() => { fetchRoutes() }, [fetchRoutes])
+  useRegisterRefresh(fetchRoutes)
 
   // ── Pending-edit helpers ─────────────────────────────────────────────────
   const pointKey = (pt: FlatPoint) => `${pt.routeId}::${pt._rowIndex}`
@@ -394,21 +444,88 @@ export function DeliveryTableDialog() {
   }
 
   const totalPoints = flat.length
+  const locationRoadDistances = useRoadDistances(
+    DEFAULT_MAP_CENTER,
+    displayed,
+    'direct',
+  )
   const pointDistances = useMemo(() => {
     const distances = new Map<string, string>()
-
-    displayed.forEach((pt) => {
+    displayed.forEach((pt, i) => {
       const hasCoordinates = pt.latitude !== 0 || pt.longitude !== 0
       if (!hasCoordinates) return
-
-      distances.set(
-        pointKey(pt),
-        formatKm(haversineKm(DEFAULT_MAP_CENTER.lat, DEFAULT_MAP_CENTER.lng, pt.latitude, pt.longitude))
-      )
+      const value = locationRoadDistances.segments[i]
+      if (value === null || value === undefined) return
+      distances.set(pointKey(pt), formatKm(value))
     })
-
     return distances
-  }, [displayed])
+  }, [displayed, locationRoadDistances])
+
+  const [savedLinks, setSavedLinks]     = useState<SavedLink[]>(loadSavedLinks)
+  const [linksOpen, setLinksOpen]       = useState(false)
+  const [isShortening, setIsShortening] = useState(false)
+  const [editingLinkId, setEditingLinkId] = useState<string | null>(null)
+  const [editingLabel, setEditingLabel]   = useState("")
+  const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null)
+  const [generateConfirm, setGenerateConfirm] = useState(false)
+
+  const commitEdit = (id: string) => {
+    const trimmed = editingLabel.trim()
+    if (!trimmed) return setEditingLinkId(null)
+    const updated = savedLinks.map(l => l.id === id ? { ...l, label: trimmed } : l)
+    setSavedLinks(updated)
+    persistLinks(updated)
+    setEditingLinkId(null)
+  }
+
+  const confirmDelete = (id: string) => {
+    const updated = savedLinks.filter(l => l.id !== id)
+    setSavedLinks(updated)
+    persistLinks(updated)
+    setDeleteConfirmId(null)
+  }
+
+  const generateLink = async () => {
+    const encoded = encodeViewState({
+      s:  search,
+      r:  [...filterRoutes],
+      d:  [...filterDeliveries],
+      sk: sortKey,
+      sd: sortDir,
+      vc: [...visibleColumns],
+      ro: 1,
+    })
+    const longUrl = `${window.location.origin}/#loc=${encoded}`
+    setIsShortening(true)
+    let shortUrl = longUrl
+    try {
+      const res = await fetch(`https://is.gd/create.php?format=json&url=${encodeURIComponent(longUrl)}`)
+      const data = await res.json() as { shorturl?: string; errormessage?: string }
+      if (data.shorturl) shortUrl = data.shorturl
+    } catch { /* fallback to long url */ }
+
+    const label = search.trim()
+      ? `"${search.trim()}"`
+      : filterRoutes.size > 0
+        ? `Route: ${[...filterRoutes].slice(0, 3).join(", ")}${filterRoutes.size > 3 ? "…" : ""}`
+        : "Location view"
+
+    const newLink: SavedLink = {
+      id: crypto.randomUUID(),
+      label,
+      longUrl,
+      shortUrl,
+      createdAt: new Date().toISOString(),
+    }
+    const updated = [newLink, ...savedLinks].slice(0, 50)
+    setSavedLinks(updated)
+    persistLinks(updated)
+
+    navigator.clipboard.writeText(shortUrl)
+      .then(() => toast.success("Short link copied!"))
+      .catch(() => toast.error("Failed to copy link"))
+    setIsShortening(false)
+  }
 
   return (
     <div className="flex flex-col flex-1 min-h-0 border rounded-xl overflow-hidden shadow-sm bg-background">
@@ -428,10 +545,155 @@ export function DeliveryTableDialog() {
             <AlertTriangle className="w-3 h-3" />{dupNameCount} dup name
           </span>
         )}
-        <Button size="sm" variant="ghost" onClick={fetchRoutes} disabled={loading || isSaving} className="ml-auto h-7 gap-1.5 text-xs">
-          <RefreshCw className={cn("w-3.5 h-3.5", loading && "animate-spin")} />
-          Refresh
-        </Button>
+        {/* ── Read-only badge (shared view) / Links button ── */}
+        {isSharedView ? (
+          <span className="ml-auto flex items-center gap-1 h-6 px-2 rounded-full border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400 text-[10px] font-semibold shrink-0">
+            <Info className="size-3" />Read-only
+          </span>
+        ) : (
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => { setLinksOpen(true); setGenerateConfirm(false) }}
+            disabled={loading}
+            className="ml-auto h-7 gap-1.5 text-xs relative"
+          >
+            <Bookmark className="w-3.5 h-3.5" />
+            Links
+            {savedLinks.length > 0 && (
+              <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary text-[9px] font-bold text-primary-foreground px-1">
+                {savedLinks.length}
+              </span>
+            )}
+          </Button>
+        )}
+
+        {/* ── Links Dialog ── */}
+        <Dialog open={linksOpen} onOpenChange={open => { setLinksOpen(open); if (!open) { setGenerateConfirm(false); setEditingLinkId(null); setDeleteConfirmId(null) } }}>
+          <DialogContent className="max-w-md p-0 gap-0 overflow-hidden rounded-2xl" style={{ backdropFilter: "blur(20px)", WebkitBackdropFilter: "blur(20px)" }}>
+            <DialogHeader className="px-5 pt-5 pb-0">
+              <DialogTitle className="text-base font-semibold flex items-center gap-2">
+                <Bookmark className="size-4 text-primary" /> Saved Links
+              </DialogTitle>
+              <DialogDescription className="text-[13px] text-muted-foreground mt-0.5">
+                Generate a short link for the current view, or manage saved links below.
+              </DialogDescription>
+            </DialogHeader>
+
+            {/* ── Generate section ── */}
+            <div className="mx-5 mt-4 rounded-xl border border-border/60 bg-muted/30 p-3">
+              {!generateConfirm ? (
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <p className="text-[13px] font-semibold text-foreground">Generate new link</p>
+                    <p className="text-[12px] text-muted-foreground mt-0.5">
+                      Shorten &amp; save current view filter
+                    </p>
+                  </div>
+                  <button
+                    onClick={() => setGenerateConfirm(true)}
+                    disabled={isShortening}
+                    className="flex items-center gap-1.5 h-7 px-3 rounded-lg bg-primary text-primary-foreground text-[12px] font-semibold hover:bg-primary/90 transition-colors shrink-0 disabled:opacity-50"
+                  >
+                    <Link className="size-3" />Generate
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  <p className="text-[13px] font-semibold text-foreground">Confirm generate link?</p>
+                  <p className="text-[12px] text-muted-foreground">
+                    A short link will be created, saved to list, and copied to clipboard.
+                  </p>
+                  <div className="flex items-center gap-2 pt-0.5">
+                    <button
+                      onClick={async () => { await generateLink(); setGenerateConfirm(false) }}
+                      disabled={isShortening}
+                      className="flex items-center gap-1.5 h-7 px-3 rounded-lg bg-primary text-primary-foreground text-[12px] font-semibold hover:bg-primary/90 transition-colors disabled:opacity-60"
+                    >
+                      {isShortening ? <Loader2 className="size-3 animate-spin" /> : <CheckCheck className="size-3" />}
+                      {isShortening ? "Shortening…" : "Yes, Generate"}
+                    </button>
+                    <button
+                      onClick={() => setGenerateConfirm(false)}
+                      className="h-7 px-3 rounded-lg bg-muted hover:bg-muted/80 text-[12px] font-medium transition-colors"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* ── Saved list ── */}
+            <div className="mt-3 mx-5 mb-1 flex items-center justify-between">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/60">
+                Saved ({savedLinks.length})
+              </span>
+              {savedLinks.length > 0 && (
+                <button
+                  onClick={() => { setSavedLinks([]); persistLinks([]); setDeleteConfirmId(null); setEditingLinkId(null) }}
+                  className="text-[11px] text-destructive/60 hover:text-destructive transition-colors font-medium"
+                >
+                  Clear all
+                </button>
+              )}
+            </div>
+
+            <div className="mx-5 mb-5 rounded-xl border border-border/50 overflow-hidden">
+              {savedLinks.length === 0 ? (
+                <div className="flex flex-col items-center gap-2 py-7 text-center text-muted-foreground bg-muted/20">
+                  <BookmarkPlus className="size-5 opacity-25" />
+                  <p className="text-[12px] opacity-60">No links saved yet</p>
+                </div>
+              ) : (
+                <div className="max-h-64 overflow-auto divide-y divide-border/40">
+                  {savedLinks.map(link => {
+                    const isEditing  = editingLinkId  === link.id
+                    const isDeleting = deleteConfirmId === link.id
+                    return (
+                      <div key={link.id} className="px-3 py-3 hover:bg-muted/25 transition-colors bg-card/50">
+                        {isEditing ? (
+                          <div className="flex items-center gap-1.5 mb-1.5">
+                            <input
+                              autoFocus
+                              value={editingLabel}
+                              onChange={e => setEditingLabel(e.target.value)}
+                              onKeyDown={e => { if (e.key === "Enter") commitEdit(link.id); if (e.key === "Escape") setEditingLinkId(null) }}
+                              className="flex-1 text-[12px] font-semibold bg-muted/60 border border-border rounded px-2 py-0.5 outline-none focus:ring-1 focus:ring-primary/50"
+                            />
+                            <button onClick={() => commitEdit(link.id)} className="p-1 rounded text-primary hover:bg-primary/10 transition-colors"><CheckCheck className="size-3.5" /></button>
+                            <button onClick={() => setEditingLinkId(null)} className="p-1 rounded text-muted-foreground hover:bg-muted transition-colors"><X className="size-3.5" /></button>
+                          </div>
+                        ) : (
+                          <p className="text-[12px] font-semibold text-foreground truncate mb-0.5">{link.label}</p>
+                        )}
+                        <p className="text-[11px] text-primary/80 truncate font-mono">{link.shortUrl}</p>
+                        <p className="text-[10px] text-muted-foreground/55 mt-0.5">
+                          {new Date(link.createdAt).toLocaleString("en-MY", { dateStyle: "short", timeStyle: "short" })}
+                        </p>
+                        {isDeleting && (
+                          <div className="flex items-center gap-2 mt-2 p-2 rounded-lg bg-destructive/8 border border-destructive/20">
+                            <span className="text-[11px] text-destructive font-medium flex-1">Delete this link?</span>
+                            <button onClick={() => confirmDelete(link.id)} className="h-6 px-2.5 rounded text-[11px] font-semibold bg-destructive text-white hover:bg-destructive/90 transition-colors">Yes</button>
+                            <button onClick={() => setDeleteConfirmId(null)} className="h-6 px-2.5 rounded text-[11px] font-semibold bg-muted hover:bg-muted/80 text-foreground transition-colors">No</button>
+                          </div>
+                        )}
+                        {!isEditing && !isDeleting && (
+                          <div className="flex items-center gap-0.5 mt-2">
+                            <button onClick={() => { setEditingLinkId(link.id); setEditingLabel(link.label) }} className="flex items-center gap-1 h-6 px-2 rounded text-[10px] font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"><Pencil className="size-3" />Edit</button>
+                            <button onClick={() => navigator.clipboard.writeText(link.shortUrl).then(() => toast.success("Copied!"))} className="flex items-center gap-1 h-6 px-2 rounded text-[10px] font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"><Copy className="size-3" />Copy</button>
+                            <a href={link.longUrl} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1 h-6 px-2 rounded text-[10px] font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"><ExternalLink className="size-3" />Open</a>
+                            <button onClick={() => setDeleteConfirmId(link.id)} className="flex items-center gap-1 h-6 px-2 rounded text-[10px] font-medium text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors ml-auto"><Trash2 className="size-3" />Delete</button>
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+          </DialogContent>
+        </Dialog>
         {saveError && (
           <span className="flex items-center gap-1 text-xs font-medium text-destructive">
             <AlertCircle className="w-3.5 h-3.5" />{saveError}
@@ -719,8 +981,10 @@ export function DeliveryTableDialog() {
       )}
 
       {/* ── Table — fills remaining height, scrolls inside ── */}
-      {(!loading || flat.length > 0) && !error && (
-        <div className="flex-1 overflow-auto min-h-0">
+      {(!loading || flat.length > 0) && !error && (() => {
+        const tbodyKey = `${search}|${[...filterRoutes].sort().join(',')}|${[...filterDeliveries].sort().join(',')}|${sortKey}|${sortDir}`
+        return (
+        <div className="flex-1 overflow-auto min-h-0" style={{ animation: 'loc-table-fade 0.3s ease-out both' }}>
           <table className="border-collapse text-xs whitespace-nowrap min-w-max w-full">
             <thead className="sticky top-0 z-10 bg-muted/80 backdrop-blur-sm text-[11px] uppercase tracking-wider text-muted-foreground font-semibold border-b border-border">
               <tr>
@@ -733,7 +997,7 @@ export function DeliveryTableDialog() {
                 {visibleColumns.has("action")   && <th className="px-2 py-3 text-center w-12">Action</th>}
               </tr>
             </thead>
-            <tbody className="font-semibold">
+            <tbody key={tbodyKey} className="font-semibold">
               {displayed.length === 0 ? (
                 <tr>
                   <td colSpan={visibleColumns.size} className="text-center py-16 text-muted-foreground">
@@ -744,8 +1008,12 @@ export function DeliveryTableDialog() {
                 displayed.map((pt, idx) => (
                   <tr
                     key={`${pt.routeId}-${pt.code}-${idx}`}
+                    style={{
+                      animation: 'loc-row-in 0.22s ease-out both',
+                      animationDelay: `${Math.min(idx * 18, 320)}ms`,
+                    }}
                     className={cn(
-                      "transition-colors",
+                      "transition-colors duration-150",
                       (pt._dupCode || pt._dupName)
                         ? "bg-amber-50/60 dark:bg-amber-900/10 hover:bg-amber-100/60 dark:hover:bg-amber-900/20"
                         : idx % 2 === 0 ? "hover:bg-muted/40" : "bg-muted/20 hover:bg-muted/40"
@@ -809,7 +1077,8 @@ export function DeliveryTableDialog() {
             </tbody>
           </table>
         </div>
-      )}
+        )
+      })()}
 
       {/* ── Settings Modal ──────────────────────────────────────────── */}
       <Dialog open={settingsOpen} onOpenChange={setSettingsOpen}>

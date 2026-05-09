@@ -104,7 +104,7 @@ export function NavRecent({
                 onClick={() => onNavigate?.(id)}
               >
                 <option.icon className={`size-[14px] ${option.iconClass ?? "text-muted-foreground"}`} />
-                <span className="text-xs">{option.label}</span>
+                <span>{option.label}</span>
               </SidebarMenuButton>
             </SidebarMenuItem>
           )
